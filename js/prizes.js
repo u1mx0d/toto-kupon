@@ -1,5 +1,5 @@
 // What a coupon is likely to pay; mirrors models/crowd.py, simulate/prizes.py, report/returns.py.
-import { SYMBOLS, columns, coverage, hitDistribution } from "./coupon.js";
+import { SYMBOLS, columns } from "./coupon.js";
 import { TIERS, instant, istanbulDay } from "./iddaa.js";
 
 /** Value of a rule on an ISO day, or null when no value is known for that day. */
@@ -175,15 +175,6 @@ export function marketFor(data, week, results) {
 }
 
 // --- Çekiliş: 15, 14, 13 ve 12 bilme ayrı ayrı çekilir, kesin ihtimaliyle ağırlıklanır
-function missSets(n, size, from = 0) {
-  if (!size) return [[]];
-  const out = [];
-  for (let i = from; i <= n - size; i++) {
-    for (const rest of missSets(n, size - 1, i + 1)) out.push([i, ...rest]);
-  }
-  return out;
-}
-
 const pickIndex = (edges, point) => {
   let low = 0, high = edges.length - 1;
   while (low < high) {
@@ -199,48 +190,80 @@ const cumulative = (weights) => {
   return weights.map((w) => (total += w));
 };
 
-/** Payouts per tier (4 arrays of `samples` net amounts) and the exact chance of each tier. */
-export function simulate(marks, probs, market, samples, seed, crowd) {
-  const n = probs.length, random = generator(seed);
-  const marked = marks.map((m) => [...SYMBOLS].map((s) => (m.includes(s) ? 1 : 0)));
-  const sizes = marks.map((m) => m.length);
-  const cover = coverage(marks, probs).map((c) => Math.min(c, 1));
-  const hits = hitDistribution(coverage(marks, probs));
-  const column = sharpen(market.play, crowd.gamma);
-  const values = [];
-  for (let misses = 0; misses < 4; misses++) {
-    const paid = new Float64Array(samples);
-    values.push(paid);
-    const sets = missSets(n, misses);
-    const edges = cumulative(
-      sets.map((set) => cover.reduce((p, c, i) => p * (set.includes(i) ? 1 - c : c), 1)),
-    );
-    const total = edges[edges.length - 1];
-    if (!(total > 0)) continue; // üçlü işaretler yüzünden bu kadar yanlış olamaz
-    const result = new Uint8Array(n), missed = new Uint8Array(n);
-    for (let i = 0; i < samples; i++) {
-      missed.fill(0);
-      for (const m of sets[pickIndex(edges, random.next() * total)]) missed[m] = 1;
-      for (let m = 0; m < n; m++) {
-        const p = probs[m], on = marked[m], want = missed[m] ? 0 : 1;
-        const first = on[0] === want ? p[0] : 0;
-        const second = first + (on[1] === want ? p[1] : 0);
-        const point = random.next() * (second + (on[2] === want ? p[2] : 0));
-        result[m] = point < first ? 0 : point < second ? 1 : 2;
+/** Every way the coupons' best column can have 15, 14, 13 or 12 right.
+ *
+ * Walks the matches once; a state is how many matches each coupon has missed so far (4 = out).
+ * Returns the exact chance of each tier and a way to draw a result from one tier.
+ */
+export function outcomes(coupons, probs) {
+  const misses = probs.map((_, m) => [0, 1, 2].map((s) => coupons.map((c) => (c[m].includes(SYMBOLS[s]) ? 0 : 1))));
+  let layer = [{ missed: coupons.map(() => 0), p: 1 }];
+  const layers = [];
+  probs.forEach((p, m) => {
+    const next = new Map();
+    layer.forEach((state, from) => {
+      for (let s = 0; s < 3; s++) {
+        const missed = state.missed.map((n, c) => Math.min(n + misses[m][s][c], 4));
+        if (missed.every((n) => n === 4)) continue;
+        const key = missed.reduce((k, n) => k * 5 + n, 0);
+        let node = next.get(key);
+        if (!node) next.set(key, (node = { missed, p: 0, from: [], symbol: [], edges: [] }));
+        node.p += state.p * p[s];
+        node.from.push(from);
+        node.symbol.push(s);
+        node.edges.push(node.p);
       }
+    });
+    layer = [...next.values()];
+    layers.push(layer);
+  });
+  const tiers = [0, 1, 2, 3].map((n) => {
+    const nodes = layer.filter((s) => Math.min(...s.missed) === n);
+    return { nodes, edges: cumulative(nodes.map((s) => s.p)) };
+  });
+  return {
+    chances: tiers.map((t) => t.edges.at(-1) ?? 0),
+    draw(tier, next, result) {
+      const { nodes, edges } = tiers[tier];
+      let node = nodes[pickIndex(edges, next() * edges[edges.length - 1])];
+      for (let m = probs.length - 1; ; m--) {
+        const e = pickIndex(node.edges, next() * node.p);
+        result[m] = node.symbol[e];
+        if (!m) return;
+        node = layers[m - 1][node.from[e]];
+      }
+    },
+  };
+}
+
+/** Payouts per tier (4 arrays of `samples` net amounts) and the exact chance of each tier. */
+export function simulate(coupons, tree, market, samples, seed, crowd) {
+  const random = generator(seed);
+  const own = coupons.map((marks) => [
+    marks.map((m) => [...SYMBOLS].map((s) => (m.includes(s) ? 1 : 0))), marks.map((m) => m.length),
+  ]);
+  const column = sharpen(market.play, crowd.gamma), result = new Uint8Array(column.length);
+  const values = tree.chances.map((chance, tier) => {
+    const paid = new Float64Array(samples);
+    if (!(chance > 0)) return paid;
+    for (let i = 0; i < samples; i++) {
+      tree.draw(tier, random.next, result);
       const pool = market.pools[Math.floor(random.next() * market.pools.length)];
       const scale = (pool / crowd.pool_per_column) * Math.exp(crowd.sigma * random.normal());
-      const chances = tierChances(column, result);
+      const ours = [0, 0, 0, 0];
+      for (const [marked, sizes] of own) ownWinners(marked, sizes, result).forEach((n, t) => (ours[t] += n));
       paid[i] = pay(
-        ownWinners(marked, sizes, result),
-        chances.map((c) => random.poisson(c * scale)),
+        ours,
+        tierChances(column, result).map((c) => random.poisson(c * scale)),
         TIERS.map((t) => market.shares[t] * pool + market.carried[t]),
         market.taxRate,
         market.exemption,
       );
     }
-  }
-  return { cost: columns(marks) * market.price, values, chances: TIERS.map((t) => hits[t]) };
+    return paid;
+  });
+  const cost = coupons.reduce((n, c) => n + columns(c), 0) * market.price;
+  return { cost, values, chances: tree.chances };
 }
 
 const sum = (list) => list.reduce((a, b) => a + b, 0);
@@ -295,15 +318,15 @@ function season(pays, weeks, repeats, seed) {
 }
 
 /** All payout numbers the screen shows. */
-export function evaluate(marks, probs, market, data) {
+export function evaluate(coupons, tree, market, data) {
   const { samples, seed, rival_stress: stress, season_weeks: weeks, seasons } = data.prizes;
   const crowd = data.crowd;
-  const pays = simulate(marks, probs, market, samples, seed, crowd);
+  const pays = simulate(coupons, tree, market, samples, seed, crowd);
   const spread = crowd.bootstrap.map(([cost, gamma]) =>
-    mean(simulate(marks, probs, market, samples / 10, seed, { ...crowd, pool_per_column: cost, gamma })),
+    mean(simulate(coupons, tree, market, samples / 10, seed, { ...crowd, pool_per_column: cost, gamma })),
   );
   const crowded = { ...crowd, pool_per_column: crowd.pool_per_column / stress };
-  const stressed = mean(simulate(marks, probs, market, samples, seed, crowded));
+  const stressed = mean(simulate(coupons, tree, market, samples, seed, crowded));
   const any = sum(pays.chances);
   const lostShare = pays.values.map((v) => v.reduce((n, x) => n + (x < pays.cost), 0) / v.length);
   const parts = pays.values.map((v, t) => pays.chances[t] * (sum(v) / v.length));

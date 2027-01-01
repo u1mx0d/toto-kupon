@@ -24,10 +24,14 @@ export function meaning(row, marks) {
   }[marks];
 }
 
-export function oneIn(p) {
+/** Several coupons are played as one week, so then the unit is weeks. */
+export const isPack = (s) => s.coupons?.length > 1;
+const unitOf = (s) => (isPack(s) ? "haftada" : "kuponda");
+
+export function oneIn(p, unit = "kuponda") {
   if (p <= 0) return "imkânsız";
-  if (p > 0.67) return p > 0.95 ? "neredeyse her seferinde" : `100 kuponda ${round(100 * p)}`;
-  return `${thousands(1 / p)} kuponda 1`;
+  if (p > 0.67) return p > 0.95 ? "neredeyse her seferinde" : `100 ${unit} ${round(100 * p)}`;
+  return `${thousands(1 / p)} ${unit} 1`;
 }
 
 function howOften(p) {
@@ -50,7 +54,7 @@ export function chances(s) {
   lines.push(
     back
       ? `**${back} tanesi** verdiğin parayı çıkarır ya da kazandırır.`
-      : "Verdiğin parayı çıkaran kupon **100 taneden 1 tane bile değil**.",
+      : `Verdiğin parayı çıkaran ${isPack(s) ? "hafta" : "kupon"} **100 taneden 1 tane bile değil**.`,
   );
   return { nothing, partial: small, profit: back, lines };
 }
@@ -58,7 +62,7 @@ export function chances(s) {
 export function topPrize(s) {
   const p = s.hits[15];
   return (
-    `15 maçın hepsini bilmek çok zor: böyle yaklaşık **${oneIn(p)}** tutar. ` +
+    `15 maçın hepsini bilmek çok zor: böyle yaklaşık **${oneIn(p, unitOf(s))}** tutar. ` +
     `Her hafta oynasan ${howOften(p)} demek.`
   );
 }
@@ -66,6 +70,13 @@ export function topPrize(s) {
 function rounded(value) {
   const step = value < 1000 ? 10 : value < 10_000 ? 100 : 1000;
   return money(step * round(value / step));
+}
+
+/** How much the extra coupons add, or null when one coupon is just as good. */
+export function packGain(s) {
+  const ratio = s.single ? s.hits[15] / s.single : 1;
+  if (!isPack(s) || ratio < 1.01) return null;
+  return `15 bilme şansın **${decimal(ratio)} kat**: tek kuponla ${oneIn(s.single, "haftada")}, bu paketle ${oneIn(s.hits[15], "haftada")}.`;
 }
 
 export function winnings(s) {

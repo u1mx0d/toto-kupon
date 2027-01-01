@@ -1,4 +1,5 @@
 // Screens: coupon, result, history, settings. All outside text is added as text, never as HTML.
+import { columns } from "./coupon.js";
 import { checkOdds, instant } from "./iddaa.js";
 import { fetchResults, fetchWeek } from "./net.js";
 import { today } from "./prizes.js";
@@ -11,9 +12,10 @@ const GOALS = {
   13: ["İkisinin arası", "En az 13 maç bilmeye oynar"],
   14: ["Büyüğe yakın dur", "En az 14 maç bilmeye oynar"],
 };
+const COUNTS = [1, 3, 5, 10];
 const AMOUNTS = [100, 250, 500, 1000];
 const screen = document.getElementById("screen"), toastBox = document.getElementById("toast");
-const state = { week: null, settings: { key: "main", budget: 500, target: 15 }, note: null, busy: false };
+const state = { week: null, settings: { key: "main", budget: 500, target: 15, most: 5 }, note: null, busy: false };
 let results = Promise.resolve(); // arka planda inen geçmiş haftalar
 let installPrompt = null;
 
@@ -139,7 +141,7 @@ const resultsComplete = async (cycle) => (await store.get("settings", "results")
 
 async function makeCoupon() {
   if (state.busy) return;
-  const { week } = state, { budget, target } = state.settings;
+  const { week } = state, { budget, target, most } = state.settings;
   state.note = null;
   let rows;
   try {
@@ -163,11 +165,12 @@ async function makeCoupon() {
     state.busy = "hesapla";
     show();
     const summary = await calculate({
-      week: { closes: week.closes, cycle: week.cycle, rows }, budget, target,
+      week: { closes: week.closes, cycle: week.cycle, rows }, budget, target, most,
       results: await store.all("results"), day: today(),
     });
-    const id = [week.closes, budget, target, summary.marks.join("-")].join("_");
-    await store.put("coupons", { id, created: Date.now(), closes: week.closes, budget, partial, summary });
+    const id = [week.closes, budget, target, shortHash(JSON.stringify(summary.coupons))].join("_");
+    const played = (await store.get("coupons", id))?.played ?? [];
+    await store.put("coupons", { id, created: Date.now(), played, closes: week.closes, budget, partial, summary });
     state.busy = false;
     location.hash = `#/sonuc/${encodeURIComponent(id)}`;
   } catch (error) {
@@ -176,6 +179,16 @@ async function makeCoupon() {
     show();
     screen.querySelector(".note.bad")?.scrollIntoView({ block: "center" });
   }
+}
+
+/** Same coupons, same id: calculating twice does not fill the history with copies. */
+function shortHash(text) {
+  let a = 0x811c9dc5, b = 0x1b873593;
+  for (let i = 0; i < text.length; i++) {
+    a = Math.imul(a ^ text.charCodeAt(i), 0x01000193);
+    b = Math.imul(b ^ text.charCodeAt(i), 0x5bd1e995);
+  }
+  return (a >>> 0).toString(36) + (b >>> 0).toString(36);
 }
 
 const saveSettings = () => store.put("settings", state.settings);
@@ -239,6 +252,17 @@ function couponScreen() {
   };
   setBudget(settings.budget);
 
+  const counts = COUNTS.map((n) =>
+    h("button", { type: "button", ariaPressed: settings.most === n, onclick: () => {
+      settings.most = n;
+      counts.forEach((c, i) => c.setAttribute("aria-pressed", COUNTS[i] === n));
+      saveSettings();
+    } }, n));
+  const howMany = h("section", { className: "many", hidden: settings.target !== 15 },
+    h("h2", {}, "En fazla kaç kupon doldurursun?"),
+    h("p", { className: "muted" }, "Para aynı kalır. Kupon sayısı arttıkça 15 bilme şansı genelde artar, ama elle doldurman gerekir."),
+    h("div", { className: "chips" }, counts));
+
   const count = h("span", { className: "muted" });
   const recount = () => (count.textContent = `${ready(week)}/15 oran hazır`);
   recount();
@@ -268,8 +292,9 @@ function couponScreen() {
     h("fieldset", {}, h("legend", {}, "Nasıl bir kupon istersin?"),
       Object.keys(GOALS).sort((a, b) => (a === "15" ? -1 : b === "15" ? 1 : a - b)).map((key) => h("label", { className: "goal" },
         h("input", { type: "radio", name: "goal", checked: settings.target === Number(key),
-          onchange: () => { settings.target = Number(key); saveSettings(); } }),
+          onchange: () => { settings.target = Number(key); howMany.hidden = key !== "15"; saveSettings(); } }),
         h("span", {}, h("strong", {}, GOALS[key][0]), h("small", {}, GOALS[key][1]))))),
+    howMany,
     h("section", {},
       h("div", { className: "row" }, h("h2", {}, "Maçlar"), count),
       h("div", { className: "heads", ariaHidden: "true" }, h("span", {}, "1"), h("span", {}, "X"), h("span", {}, "2")),
@@ -280,31 +305,61 @@ function couponScreen() {
         waiting ? "Hazırlanıyor…" : busy === "hesapla" ? "Hesaplanıyor…" : "Kuponu hesapla"))];
 }
 
+function slip(rows, marks) {
+  return h("ol", { className: "slip" }, rows.map((row, i) => h("li", {},
+    h("span", { className: "no" }, row.no),
+    h("div", { className: "teams" }, h("span", {}, `${row.home} - ${row.away}`), h("small", {}, words.meaning(row, marks[i]))),
+    h("div", { className: "marks", role: "img", ariaLabel: `İşaretle: ${[...marks[i]].join(" ve ")}` },
+      [..."1X2"].map((x) => h("span", { className: marks[i].includes(x) ? "on" : "" }, x))))));
+}
+
+/** One of several coupons: folds open, and can be ticked off once it has been played. */
+function packItem(coupon, marks, i) {
+  const s = coupon.summary, done = h("span", { className: "done" });
+  const mark = () => (done.textContent = coupon.played?.includes(i) ? "Oynandı" : "");
+  mark();
+  return h("details", { className: "ticket", open: i === 0 },
+    h("summary", {}, h("span", {}, h("strong", {}, `Kupon ${i + 1}`),
+      h("small", {}, `${words.money(columns(marks) * s.price)} · ${columns(marks)} kolon`)), done),
+    slip(s.rows, marks),
+    h("label", { className: "played" }, h("input", { type: "checkbox", checked: Boolean(coupon.played?.includes(i)),
+      onchange: (event) => {
+        const others = (coupon.played ?? []).filter((n) => n !== i);
+        coupon.played = event.target.checked ? [...others, i] : others;
+        store.put("coupons", coupon);
+        mark();
+      } }), `Bu kuponu oynadım`));
+}
+
 function resultScreen(coupon) {
   const s = coupon.summary, chance = words.chances(s), r = s.returns;
+  const coupons = store.couponsOf(s), pack = coupons.length > 1, unit = pack ? "haftada" : "kuponda";
+  const gain = words.packGain(s);
   const percent = (p) => `%${words.round(100 * p)}`;
   const back = h("button", { type: "button", className: "back", ariaLabel: "Geri", onclick: () =>
     (history.length > 1 ? history.back() : (location.hash = "#/kupon")) }, "‹");
   const legend = ["nothing", "partial", "profit"].filter((k) => chance[k] || k === "profit");
   return [
-    h("header", {}, back, h("h1", {}, "Kuponun")),
+    h("header", {}, back, h("h1", {}, pack ? "Kuponların" : "Kuponun")),
     h("div", { className: "total" },
       h("span", { className: "muted" }, "Tutar"),
       h("strong", {}, words.money(s.cost)),
-      h("span", { className: "muted" }, `${s.columns} kolon · ${s.target === 15 ? "15 bilmeye" : `en az ${s.target} bilmeye`} oynar`),
+      h("span", { className: "muted" }, `${pack ? `${coupons.length} kupon · ` : ""}${s.columns} kolon · ${s.target === 15 ? "15 bilmeye" : `en az ${s.target} bilmeye`} oynar`),
       h("span", { className: "muted" }, `${DATE.format(at(coupon.closes))} kapanışlı hafta`)),
-    at(coupon.closes) < Date.now() && note("warn", "Bu hafta kapandı, bu kupon artık oynanamaz."),
+    at(coupon.closes) < Date.now() && note("warn", "Bu hafta kapandı, artık oynanamaz."),
     s.withoutOdds.length > 0 && note("warn",
       `Şu maçların oranı yok: ${s.withoutOdds.join(", ")}. Bunlarda tahmin çok daha zayıf, oranlarını yazarsan kupon daha sağlam olur.`),
-    s.capped && note("info", "Bir kupona bundan fazlası sığmıyor, paranın kalanını kullanmadım."),
-    section("İşaretleyeceklerin",
-      h("ol", { className: "slip" }, s.rows.map((row, i) => h("li", {},
-        h("span", { className: "no" }, row.no),
-        h("div", { className: "teams" }, h("span", {}, `${row.home} - ${row.away}`), h("small", {}, words.meaning(row, s.marks[i]))),
-        h("div", { className: "marks", role: "img", ariaLabel: `İşaretle: ${[...s.marks[i]].join(" ve ")}` },
-          [..."1X2"].map((x) => h("span", { className: s.marks[i].includes(x) ? "on" : "" }, x))))))),
+    s.capped && note("info", pack
+      ? "Bu kadar kupona bundan fazlası sığmıyor, paranın kalanını kullanmadım."
+      : "Bir kupona bundan fazlası sığmıyor, paranın kalanını kullanmadım."),
+    gain && h("div", { className: "note good" }, rich(gain)),
+    pack
+      ? section("Doldurman gereken kuponlar",
+          h("p", { className: "muted" }, "Hiçbiri ötekini tekrar etmez. Yukarıdaki şans hepsini oynarsan geçerli."),
+          coupons.map((marks, i) => packItem(coupon, marks, i)))
+      : section("İşaretleyeceklerin", slip(s.rows, coupons[0])),
     section("Tutma şansın",
-      h("p", {}, "Böyle 100 kupon oynasan:"),
+      h("p", {}, pack ? "Bu kuponların hepsini 100 hafta oynasan:" : "Böyle 100 kupon oynasan:"),
       h("div", { className: "bar", ariaHidden: "true" }, ["nothing", "partial", "profit"].map((k) => {
         const part = h("span", { className: k });
         part.style.flexGrow = chance[k];
@@ -318,9 +373,9 @@ function resultScreen(coupon) {
       note("info", "Kaybetsen de üzülmeyeceğin parayla oyna.")),
     s.curve.length > 1 && section("Daha az ya da çok yatırsan",
       h("p", { className: "muted" }, s.target === 15 ? "15 bilme şansı" : `En az ${s.target} bilme şansı`),
-      facts(s.curve.map((c) => [words.money(c.cost), words.oneIn(c.chance)]))),
+      facts(s.curve.map((c) => [words.money(c.cost), words.oneIn(c.chance, unit)]))),
     h("details", {}, h("summary", {}, "Ayrıntılı sayılar"),
-      facts([15, 14, 13, 12].map((k) => [`Tam ${k} doğru`, words.oneIn(s.hits[k])])),
+      facts([15, 14, 13, 12].map((k) => [pack ? `En iyi kupon ${k} doğru` : `Tam ${k} doğru`, words.oneIn(s.hits[k], unit)])),
       r && facts([
         ["Parayı çıkaramama", percent(r.lossChance)],
         ["Ortalama ödeme", `${words.money(r.low)} – ${words.money(r.high)}`],
@@ -336,10 +391,10 @@ function resultScreen(coupon) {
         h("tbody", {}, s.rows.map((row, i) => h("tr", {}, h("th", { scope: "row" }, `${row.no}. ${row.home} - ${row.away}`),
           s.probs[i].map((p) => h("td", {}, words.round(100 * p)))))))),
     h("button", { type: "button", className: "danger wide", onclick: async () => {
-      if (!(await confirmFirst("Bu kupon geçmişten silinsin mi?", "Sil"))) return;
+      if (!(await confirmFirst(pack ? "Bu kuponlar geçmişten silinsin mi?" : "Bu kupon geçmişten silinsin mi?", "Sil"))) return;
       await store.remove("coupons", coupon.id);
       location.replace("#/gecmis");
-    } }, "Kuponu sil"),
+    } }, pack ? "Kuponları sil" : "Kuponu sil"),
   ];
 }
 
@@ -355,7 +410,7 @@ async function historyScreen() {
   return [title, ...[...groups].map(([closes, items]) => section(`${DATE.format(at(closes))} haftası`,
     h("ul", { className: "history" }, items.map((c) => h("li", {}, h("a", { href: `#/sonuc/${encodeURIComponent(c.id)}` },
       h("span", {}, h("strong", {}, GOALS[c.summary.target][0]),
-        h("small", {}, `${SHORT.format(c.created)} hesaplandı · ${c.summary.columns} kolon`)),
+        h("small", {}, `${SHORT.format(c.created)} hesaplandı · ${store.couponsOf(c.summary).length} kupon`)),
       h("span", { className: "price" }, words.money(c.summary.cost))))))))];
 }
 
@@ -382,7 +437,7 @@ async function loadBackup(event) {
     const data = store.readBackup(await file.text());
     await store.restore(data);
     await loadWeek();
-    toast(`${data.coupons.length} kupon yedekten eklendi`);
+    toast(`${data.coupons.length} kayıt yedekten eklendi`);
   } catch (error) {
     toast(error.message);
   }
@@ -404,7 +459,7 @@ function settingsScreen() {
 }
 
 // --- Gezinme
-let drawn = 0;
+let drawn = 0, drawnHash = null;
 async function show() {
   const turn = ++drawn, [, page = "kupon", id] = location.hash.split("/");
   let content, tab = page;
@@ -420,7 +475,11 @@ async function show() {
     tab = "kupon";
   }
   if (turn !== drawn) return; // bu arada başka ekrana geçildi
+  // Aynı ekran tazelenirken açık bölümler açık kalsın
+  const folds = drawnHash === location.hash ? [...screen.querySelectorAll("details")].map((d) => d.open) : [];
+  drawnHash = location.hash;
   screen.replaceChildren(...content.filter(Boolean));
+  screen.querySelectorAll("details").forEach((d, i) => (d.open = folds[i] ?? d.open));
   for (const link of document.querySelectorAll("#tabs a")) {
     if (link.hash === `#/${tab}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -448,7 +507,7 @@ function watchUpdates() {
 // Arka plandan dönünce kalan süre ve "kapandı" uyarısı eskimiş olabilir
 document.addEventListener("visibilitychange", () => {
   const typing = document.activeElement?.matches("input[type=text]");
-  if (!document.hidden && !state.busy && !typing && !document.querySelector("dialog, details[open]")) show();
+  if (!document.hidden && !state.busy && !typing && !document.querySelector("dialog")) show();
 });
 addEventListener("hashchange", async () => {
   await show();

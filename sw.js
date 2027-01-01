@@ -1,6 +1,6 @@
 // VERSION ve FILES satırlarını araclar/telefon_surum.mjs yazar; elle değiştirme.
-const VERSION = "798f3afefaa8";
-const FILES = ["data.json","icons/apple-180.png","icons/icon-192.png","icons/icon-512.png","icons/maskable-512.png","index.html","js/app.js","js/coupon.js","js/iddaa.js","js/net.js","js/prizes.js","js/store.js","js/summary.js","js/teams.js","js/words.js","js/worker.js","manifest.webmanifest","style.css"];
+const VERSION = "6c7102a2b59e";
+const FILES = ["data.json","icons/apple-180.png","icons/icon-192.png","icons/icon-512.png","icons/maskable-512.png","index.html","js/app.js","js/coupon.js","js/iddaa.js","js/net.js","js/pack.js","js/prizes.js","js/store.js","js/summary.js","js/teams.js","js/words.js","js/worker.js","manifest.webmanifest","style.css"];
 const CACHE = `toto-kupon-${VERSION}`;
 
 self.addEventListener("install", (event) => {

@@ -32,7 +32,7 @@ export const remove = (name, key) => run([name], "readwrite", (s) => s(name).del
 // --- Yedek
 export async function backup() {
   const [weeks, coupons, results] = await Promise.all([all("weeks"), all("coupons"), all("results")]);
-  return { app: "spor-toto", version: 1, made: new Date().toISOString(), weeks, coupons, results };
+  return { app: "spor-toto", version: 2, made: new Date().toISOString(), weeks, coupons, results };
 }
 
 const text = (v, max = 80) => typeof v === "string" && v.length <= max;
@@ -55,15 +55,21 @@ const isReturns = (r) =>
   r.season && ["weeks", "cost", "median", "lossChance"].every((k) => finite(r.season[k])) &&
   (r.rollover === null || (r.rollover && TIERS.every((t) => finite(r.rollover[t]))));
 
+const isMarks = (marks) => list(marks, 15, (m) => MARKS.includes(m));
+/** Coupons saved before packs existed hold a single `marks` list. */
+export const couponsOf = (summary) => summary.coupons ?? [summary.marks];
+
 const isSummary = (s) =>
   s && [12, 13, 14, 15].includes(s.target) && ["price", "cost", "columns"].every((k) => finite(s[k])) &&
-  list(s.marks, 15, (m) => MARKS.includes(m)) && list(s.hits, 16, finite) &&
+  (s.coupons === undefined ? isMarks(s.marks) : s.coupons?.length > 0 && list(s.coupons, null, isMarks)) &&
+  (s.single === undefined || s.single === null || finite(s.single)) && list(s.hits, 16, finite) &&
   list(s.probs, 15, (p) => list(p, 3, finite)) && list(s.rows, 15, (r) => r) && s.rows.every(match) &&
   list(s.curve, null, (c) => c && finite(c.cost) && finite(c.chance)) &&
   list(s.withoutOdds, null, Number.isInteger) &&
   (s.returns === null ? text(s.noReturns, 300) : isReturns(s.returns));
 
-const isCoupon = (c) => c && text(c.id, 200) && local(c.closes) && finite(c.created) && finite(c.budget) && isSummary(c.summary);
+const isCoupon = (c) => c && text(c.id, 200) && local(c.closes) && finite(c.created) && finite(c.budget) && isSummary(c.summary) &&
+  (c.played === undefined || list(c.played, null, Number.isInteger));
 
 const isResult = (r) =>
   r && Number.isInteger(r.cycle) && local(r.closes) && typeof r.final === "boolean" && r.winners && r.prizes &&
@@ -78,7 +84,7 @@ export function readBackup(content) {
     throw new Error("Bu dosya bir yedek değil.");
   }
   if (data?.app !== "spor-toto") throw new Error("Bu dosya bir Spor Toto yedeği değil.");
-  if (data.version !== 1) throw new Error("Bu yedek daha yeni bir sürümden. Önce uygulamayı güncelle.");
+  if (![1, 2].includes(data.version)) throw new Error("Bu yedek daha yeni bir sürümden. Önce uygulamayı güncelle.");
   if (!list(data.weeks, null, isWeek) || !list(data.coupons, null, isCoupon) || !list(data.results, null, isResult)) {
     throw new Error("Yedek dosyası bozuk, hiçbir şey değiştirilmedi.");
   }

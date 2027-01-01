@@ -54,9 +54,14 @@ button:disabled { opacity: .55; cursor: default; }
 .install .choices { margin-top: 4px; }
 .install .quiet { background: none; }
 .install .small:first-child:not(:last-child) { background: var(--accent); color: var(--on-accent); border-radius: 12px; padding: 0 18px; font-weight: 600; }
+.note.good { background: var(--accent-tint); }
 .empty { padding: 18vh 0 0; text-align: center; }
 .empty h2 { font-size: 22px; }
 .empty p { color: var(--soft); margin: 8px auto 24px; max-width: 34ch; }
+
+a.primary { display: grid; place-items: center; text-decoration: none; }
+.late { animation: late 0s 5s both; }
+@keyframes late { from { visibility: hidden; } to { visibility: visible; } }
 
 .closing { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; color: var(--soft); font-size: 14px; }
 .closing strong { color: var(--ink); }
@@ -100,6 +105,17 @@ legend { font-size: 18px; font-weight: 650; letter-spacing: -.01em; padding: 0; 
 }
 
 .action .muted { margin-bottom: 8px; padding-top: 8px; text-align: center; }
+
+.many .chips { justify-content: flex-start; }
+.ticket { margin-top: 12px; padding: 0 14px; border: 1px solid var(--line); border-radius: 14px; }
+.ticket summary { min-height: 64px; gap: 12px; }
+.ticket summary > span:first-child { flex: 1; }
+.ticket summary strong, .ticket summary small { display: block; }
+.ticket summary strong { font-size: 16px; }
+.ticket summary small { font-weight: 400; }
+.done { color: var(--accent); font-size: 14px; }
+.played { display: flex; align-items: center; gap: 12px; min-height: 56px; border-top: 1px solid var(--line); font-weight: 600; cursor: pointer; }
+.played input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
 
 .total { padding: 8px 0 4px; }
 .total > * { display: block; }
