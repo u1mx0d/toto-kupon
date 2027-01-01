@@ -106,6 +106,7 @@ legend { font-size: 18px; font-weight: 650; letter-spacing: -.01em; padding: 0; 
 
 .action .muted { margin-bottom: 8px; padding-top: 8px; text-align: center; }
 
+[hidden] { display: none !important; }
 .many .chips { justify-content: flex-start; }
 .ticket { margin-top: 12px; padding: 0 14px; border: 1px solid var(--line); border-radius: 14px; }
 .ticket summary { min-height: 64px; gap: 12px; }

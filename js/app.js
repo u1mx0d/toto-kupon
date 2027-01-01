@@ -263,6 +263,9 @@ function couponScreen() {
     h("p", { className: "muted" }, "Para aynı kalır. Kupon sayısı arttıkça 15 bilme şansı genelde artar, ama elle doldurman gerekir."),
     h("div", { className: "chips" }, counts));
 
+  const onlyOne = h("p", { className: "note info", hidden: settings.target === 15 },
+    "Bu seçenek tek kupon yapar. Birden fazla kupon için “Büyük ikramiyeyi kovala”yı seç.");
+
   const count = h("span", { className: "muted" });
   const recount = () => (count.textContent = `${ready(week)}/15 oran hazır`);
   recount();
@@ -292,9 +295,9 @@ function couponScreen() {
     h("fieldset", {}, h("legend", {}, "Nasıl bir kupon istersin?"),
       Object.keys(GOALS).sort((a, b) => (a === "15" ? -1 : b === "15" ? 1 : a - b)).map((key) => h("label", { className: "goal" },
         h("input", { type: "radio", name: "goal", checked: settings.target === Number(key),
-          onchange: () => { settings.target = Number(key); howMany.hidden = key !== "15"; saveSettings(); } }),
+          onchange: () => { settings.target = Number(key); howMany.hidden = key !== "15"; onlyOne.hidden = key === "15"; saveSettings(); } }),
         h("span", {}, h("strong", {}, GOALS[key][0]), h("small", {}, GOALS[key][1]))))),
-    howMany,
+    howMany, onlyOne,
     h("section", {},
       h("div", { className: "row" }, h("h2", {}, "Maçlar"), count),
       h("div", { className: "heads", ariaHidden: "true" }, h("span", {}, "1"), h("span", {}, "X"), h("span", {}, "2")),
@@ -318,7 +321,7 @@ function packItem(coupon, marks, i) {
   const s = coupon.summary, done = h("span", { className: "done" });
   const mark = () => (done.textContent = coupon.played?.includes(i) ? "Oynandı" : "");
   mark();
-  return h("details", { className: "ticket", open: i === 0 },
+  return h("details", { className: "ticket" },
     h("summary", {}, h("span", {}, h("strong", {}, `Kupon ${i + 1}`),
       h("small", {}, `${words.money(columns(marks) * s.price)} · ${columns(marks)} kolon`)), done),
     slip(s.rows, marks),
@@ -354,8 +357,8 @@ function resultScreen(coupon) {
       : "Bir kupona bundan fazlası sığmıyor, paranın kalanını kullanmadım."),
     gain && h("div", { className: "note good" }, rich(gain)),
     pack
-      ? section("Doldurman gereken kuponlar",
-          h("p", { className: "muted" }, "Hiçbiri ötekini tekrar etmez. Yukarıdaki şans hepsini oynarsan geçerli."),
+      ? section(`Doldurman gereken ${coupons.length} kupon`,
+          h("p", { className: "muted" }, "İşaretleri görmek için kupona dokun. Yukarıdaki şans hepsini oynarsan geçerli."),
           coupons.map((marks, i) => packItem(coupon, marks, i)))
       : section("İşaretleyeceklerin", slip(s.rows, coupons[0])),
     section("Tutma şansın",
@@ -490,12 +493,19 @@ async function loadWeek() {
   state.week = (await store.all("weeks")).sort((a, b) => b.closes.localeCompare(a.closes))[0] ?? null;
 }
 
+let touched = false;
+addEventListener("pointerdown", () => (touched = true), { once: true });
+
 function watchUpdates() {
   if (!("serviceWorker" in navigator)) return;
   const hadOne = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.register("sw.js").then((registration) => {
-    const offer = () => registration.waiting && navigator.serviceWorker.controller &&
-      toast("Yeni sürüm hazır", "Güncelle", () => registration.waiting.postMessage("güncelle"));
+    const offer = () => {
+      if (!registration.waiting || !navigator.serviceWorker.controller) return;
+      const update = () => registration.waiting?.postMessage("güncelle");
+      if (touched) toast("Yeni sürüm hazır", "Güncelle", update);
+      else update(); // henüz bir şeye dokunulmadıysa sormadan geç
+    };
     offer();
     registration.addEventListener("updatefound", () =>
       registration.installing?.addEventListener("statechange", offer));
